@@ -1,0 +1,147 @@
+<?php
+session_start();
+
+/* ================= DATABASE ================= */
+$conn = new mysqli("localhost", "root", "", "test");
+if ($conn->connect_error) {
+    die("DB Error");
+}
+
+/* ================= AUTO LOGIN VIA COOKIE ================= */
+if (!isset($_SESSION['user_id']) && isset($_COOKIE['auth_token'])) {
+    $token = $_COOKIE['auth_token'];
+
+    $stmt = $conn->prepare("SELECT * FROM users WHERE token=?");
+    $stmt->bind_param("s", $token);
+    $stmt->execute();
+    $result = $stmt->get_result();
+
+    if ($user = $result->fetch_assoc()) {
+        $_SESSION['user_id'] = $user['id'];
+        $_SESSION['username'] = $user['username'];
+    }
+}
+
+/* ================= REGISTER ================= */
+if (isset($_POST['register'])) {
+    $username = $_POST['username'];
+    $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
+
+    $stmt = $conn->prepare("INSERT INTO users (username, password) VALUES (?, ?)");
+    $stmt->bind_param("ss", $username, $password);
+
+    $msg = $stmt->execute() ? "Registered! Please login." : "User exists!";
+}
+
+/* ================= LOGIN ================= */
+if (isset($_POST['login'])) {
+    $username = $_POST['username'];
+    $password = $_POST['password'];
+
+    $stmt = $conn->prepare("SELECT * FROM users WHERE username=?");
+    $stmt->bind_param("s", $username);
+    $stmt->execute();
+
+    $result = $stmt->get_result();
+
+    if ($user = $result->fetch_assoc()) {
+
+        if (password_verify($password, $user['password'])) {
+
+            session_regenerate_id(true);
+
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['username'] = $user['username'];
+
+            // Remember me
+            if (!empty($_POST['remember'])) {
+                $token = bin2hex(random_bytes(16));
+
+                setcookie("auth_token", $token, time() + (86400 * 30), "/", "", false, true);
+
+                $stmt = $conn->prepare("UPDATE users SET token=? WHERE id=?");
+                $stmt->bind_param("si", $token, $user['id']);
+                $stmt->execute();
+            }
+
+        } else {
+            $msg = "Wrong password!";
+        }
+
+    } else {
+        $msg = "User not found!";
+    }
+}
+
+/* ================= LOGOUT ================= */
+if (isset($_GET['logout'])) {
+
+    if (isset($_SESSION['user_id'])) {
+        $stmt = $conn->prepare("UPDATE users SET token=NULL WHERE id=?");
+        $stmt->bind_param("i", $_SESSION['user_id']);
+        $stmt->execute();
+    }
+
+    session_destroy();
+    setcookie("auth_token", "", time() - 3600, "/");
+
+    header("Location: index.php");
+    exit();
+}
+?>
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>PHP Auth (All-in-One)</title>
+    <style>
+        body { font-family: Arial; margin: 40px; }
+        input { padding: 8px; margin: 5px; }
+        button { padding: 8px 12px; }
+        .box { border: 1px solid #ccc; padding: 20px; width: 300px; }
+    </style>
+</head>
+<body>
+
+<h2>🔐 PHP Authentication System</h2>
+
+<?php if (isset($msg)) echo "<p>$msg</p>"; ?>
+
+<?php if (!isset($_SESSION['user_id'])): ?>
+
+<div class="box">
+    <h3>Register</h3>
+    <form method="POST">
+        <input type="text" name="username" required placeholder="Username"><br>
+        <input type="password" name="password" required placeholder="Password"><br>
+        <button name="register">Register</button>
+    </form>
+</div>
+
+<br>
+
+<div class="box">
+    <h3>Login</h3>
+    <form method="POST">
+        <input type="text" name="username" required><br>
+        <input type="password" name="password" required><br>
+
+        <label>
+            <input type="checkbox" name="remember"> Remember Me
+        </label><br>
+
+        <button name="login">Login</button>
+    </form>
+</div>
+
+<?php else: ?>
+
+<div class="box">
+    <h3>Welcome, <?php echo $_SESSION['username']; ?> 🎉</h3>
+    <a href="?logout=true">Logout</a>
+</div>
+
+<?php endif; ?>
+
+</body>
+</html>
